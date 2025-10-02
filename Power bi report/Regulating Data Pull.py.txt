@@ -1,0 +1,698 @@
+
+from PIconnect import PI, PIConsts
+import pandas as pd
+from pandas.api.types import is_numeric_dtype
+import os
+import time
+import schedule
+import requests
+from datetime import datetime, timedelta
+from concurrent.futures import ThreadPoolExecutor
+import pyodbc
+# Define output folder path in the current directory
+output_folder = r"R:\Enterprise Analytics Workspaces\Self-Serve Workspaces\Grid Operations Support\Power BI Report\Source files\Project Zulfiquar Dashboard\Fuel Mix\Fuel Mix\PI_Data_Hourly_Avg"
+os.makedirs(output_folder, exist_ok=True)  # Create the folder if it doesn't exist
+
+# Connection string based on the DSN file content
+def get_cell_value(df, row, col):
+    try:
+        return df.iloc[row, col] if isinstance(col, int) else df.loc[row, col]
+    except KeyError:
+        return f"Column '{col}' not found."
+    except IndexError:
+        return f"Row '{row}' not found."
+conn_str = (
+    "DRIVER={ODBC Driver 17 for SQL Server};"
+    "SERVER="
+    "DATABASE=NorthpointDatamart;"
+    "UID=;"
+    "PWD="
+    "Encrypt=;"
+    "TrustServerCertificate=;"
+    "Authentication=;"
+)
+datetime_value_forecast_wind = datetime.now()
+
+# Format datetime for SQL query
+current_time_forecast_wind = datetime_value_forecast_wind.strftime("%Y-%m-%d %H:%M:%S")  # Current time formatted
+past_time_forecast_wind = (datetime_value_forecast_wind.replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(days=6)).strftime("%Y-%m-%d %H:%M:%S")  # 7 days ago
+
+# SQL query
+sql = f"""
+SELECT 
+    [ForecastDateTime] AS [Time], 
+    [PercentAvailabilityKW] / 1000 AS [PercentAvailabilityMW]
+FROM 
+    NorthPointDatamart.WindForecast.TrialEnergyMeteo
+WHERE 
+    ForecastDateTime BETWEEN '{past_time_forecast_wind}' AND '{current_time_forecast_wind}'
+    AND SITE_NAME LIKE 'AGG'
+    AND FORECAST_TYPE LIKE 'Hourly'
+ORDER BY 
+    [ForecastDateTime] ASC
+"""
+
+
+# Function to fetch and save data
+def fetch_and_save_data2():
+    # URLs to fetch data
+    url = "https://weather.visualcrossing.com/VisualCrossingWebServices/rest/services/timelinemulti?key=ZXPZXPPHH4CL3JVHHTSAYE2LZ&unitGroup=metric&locations=Regina%2CSK%7CSaskatoon%2CSK%7CMoose%2CJaw&contentType=csv"
+    url2 = "https://weather.visualcrossing.com/VisualCrossingWebServices/rest/services/timelinemulti?key=ZXPZXPPHH4CL3JVHHTSAYE2LZ&unitGroup=metric&locations=Lloydminster%7CEstevan%7CNipawan%7CYorkton%7CSwift%2CCurrent&contentType=csv"
+
+    # Output folder
+    output_file1 = os.path.join(output_folder, "BigWeather1.csv")
+    output_file2 = os.path.join(output_folder, "BigWeather2.csv")
+
+    try:
+        # Send GET request to the URLs with SSL verification disabled
+        response = requests.get(url, verify=False)
+        response2 = requests.get(url2, verify=False)
+
+        # Check for successful request for the first URL
+        if response.status_code == 200:
+            csv_data = response.text
+            with open(output_file1, "w", newline='', encoding='utf-8') as file:
+                file.write(csv_data)
+            print(f"Data has been saved to {output_file1}")
+        else:
+            print(f"Failed to fetch data for URL 1. HTTP Status Code: {response.status_code}")
+
+        # Check for successful request for the second URL
+        if response2.status_code == 200:
+            csv_data = response2.text
+            with open(output_file2, "w", newline='', encoding='utf-8') as file:
+                file.write(csv_data)
+            print(f"Data has been saved to {output_file2}")
+        else:
+            print(f"Failed to fetch data for URL 2. HTTP Status Code: {response2.status_code}")
+
+    except Exception as e:
+        print(f"An error occurred: {e}")
+
+# Schedule the job
+schedule.every().day.at("07:00").do(fetch_and_save_data2)
+schedule.every().day.at("15:30").do(fetch_and_save_data2)
+
+
+
+
+
+# List of PI tags and sheet names
+tags_and_sheets_GEN_FOR_PLANT = [
+    
+    #had more tags removed them for privacy
+    ("YELLOWHEAD SS - YH MW                 U3", "YH3"),
+]
+
+tags_and_sheets = [
+    
+    ("GREAT PLAINS - GP MW              PLANT", "Great Plains")
+]
+tags_and_sheets_AGC_GEN = [
+    
+    ("GREAT PLAINS - GP MW              PLANT","GP")
+]
+tags_and_sheets_AGCmode = [
+    
+    ("Gdc Generators - GP AGC Mode","GP")
+]
+tags_and_sheets_AGCpart = [
+    
+    ("Gdc Generators - GP Participation Mode","GP")
+]
+
+tags_and_sheets_Wind = [
+    
+    ("BLUE HILL SS - BHW MW        901L/PLANT", "BHW")
+]
+tags_and_sheets_System = [
+    
+    ("Gdc Control Area - SaskPower    RawAce", "RAW_ACE")
+]
+
+tags_and_sheets_RampRate = [
+    
+    ("Gdc Generators - GP Desired Rate Limit","GP")
+]
+
+tags_and_sheets_Regup = [
+    
+    ("GCCPE Total Up Regulating Margin", "TOTAL")
+]
+
+tags_and_sheets_Regdown = [
+    
+    ("GCCPE Total Down Regulating Margin", "TOTAL")
+]
+
+tags_and_sheets_Interchange = [
+    
+    ("Gdc Control Area - SaskPower    NetInxSched", "NI_SCH")
+]
+
+
+tags_and_sheets2 = [
+    
+    ("GCCPE Operating RsvReq NEW","Rq")
+
+]
+
+    #for renewables
+
+    # Define tags and sheets
+tags_and_sheets_solar = [
+        
+        ("Total Solar Generation","Solar")
+]
+tags_and_sheets_wind2 = [
+
+
+
+    
+    ("GCCPE Total Wind Generation","Wind"),
+    
+    
+
+]
+
+
+tags_and_sheets_Interchange2 = [
+    
+    ("BOUNDARY DAM B10T TIE - B10TM MW       931T LINE", "BOUNDARY DAM2"),
+]
+tags_and_sheets_Load2 = [
+    ("PEAK LOAD CAPTURE CALC - CUR INST SYSTEM LOAD", "Load")
+]
+
+
+
+    # Define capacities for the tags
+capacities = [10, 10, 10]  # MW capacities for each solar power system
+relevant_columns = ["HFS", "PSK", "AWS"]  # Relevant columns for calculations
+    # Define capacities for the tags
+capacities_wind = [200,200, 175, 150,26,23,20,11,10]  # MW capacities for each solar power system
+relevant_columns_wind = ["GSW", "BKW", "BHW", "CEN","RDL","SBY","MRC","CYP","CAP"]  # Relevant columns for calculations
+
+
+
+
+
+# Function to fetch raw interpolated data for manual average calculation
+def fetch_interpolated_data(tag_name, start_time, sheet_name, interval="1m"):
+    """Fetch data for a single tag and return a DataFrame."""
+    try:
+        print(f"[{datetime.now()}] Fetching data for tag: {tag_name}")
+        
+        pi_points = pi_server.search(tag_name)
+        if not pi_points:
+            print(f"[{datetime.now()}] No tags found for {tag_name}.")
+            return pd.DataFrame(columns=["Time", sheet_name])
+        
+        pi_point = pi_points[0]
+        all_data = pi_point.interpolated_values(start_time, "*", interval)
+        df = pd.DataFrame(list(all_data.items()), columns=["Time", sheet_name])
+
+        if sheet_name == "Imports":
+            print(f"[{datetime.now()}] Processing Imports adjustments.")
+            df[sheet_name] = pd.to_numeric(df[sheet_name], errors="coerce").fillna(0)
+            df[sheet_name] = df[sheet_name].apply(lambda x: 0 if x > 0 else x * (-1))
+        df["Time"] = pd.to_datetime(df["Time"]).dt.tz_convert("Etc/GMT+6").dt.tz_localize(None)
+        
+        print(f"[{datetime.now()}] Data fetched for {sheet_name}.")
+        return df
+    except Exception as e:
+        print(f"[{datetime.now()}] An error occurred for tag {tag_name}: {e}")
+        return pd.DataFrame(columns=["Time", sheet_name])
+
+# Function to compute manual averages from interpolated data
+def compute_manual_averages(raw_df, sheet_name, interval=60):
+    """Compute manual averages from interpolated data based on row count."""
+    if raw_df.empty:
+        return pd.DataFrame(columns=["Time", sheet_name])
+    try:
+        # Ensure numeric values in the specified column
+        raw_df[sheet_name] = pd.to_numeric(raw_df[sheet_name], errors="coerce")  # Convert non-numeric to NaN
+        
+        # Create a group index for every `interval` rows
+        raw_df['Group'] = (raw_df.index // interval)  # Integer division to create groups
+        
+        # Compute the mean for each group
+        averaged_df = raw_df.groupby('Group').agg(
+            Time=('Time', 'first'),  # Take the first timestamp in each group
+            Average=(sheet_name, 'mean')  # Compute the mean for the specified column
+        ).reset_index(drop=True)
+        
+        return averaged_df
+    except Exception as e:
+        print(f"[{datetime.now()}] Error while computing manual averages: {e}")
+        return pd.DataFrame(columns=["Time", "Average"])
+
+# Function to compute monthly averages from interpolated data
+def compute_monthly_averages(raw_df, sheet_name):
+    """Compute monthly averages from interpolated data using the Time column."""
+    if raw_df.empty:
+        return pd.DataFrame(columns=["Month", "Average"])
+    try:
+        # Ensure numeric values in the specified column
+        raw_df[sheet_name] = pd.to_numeric(raw_df[sheet_name], errors="coerce")  # Convert non-numeric to NaN
+
+        # Ensure the Time column is in datetime format
+        raw_df['Time'] = pd.to_datetime(raw_df['Time'], errors='coerce')  # Handle invalid datetime formats
+
+        # Drop rows with NaT in the Time column
+        raw_df = raw_df.dropna(subset=['Time'])
+
+        # Create a 'Month' column in the format YYYY-MM
+        raw_df['Month'] = raw_df['Time'].dt.to_period('M').astype(str)
+
+        # Group by the 'Month' column and compute the mean
+        monthly_averages = raw_df.groupby('Month').agg(
+            Average=(sheet_name, 'mean')  # Compute the mean for the specified column
+        ).reset_index()
+
+        return monthly_averages
+    except Exception as e:
+        print(f"[{datetime.now()}] Error while computing monthly averages: {e}")
+        return pd.DataFrame(columns=["Month", "Average"])
+
+def fetch_data_for_tag(tag_name, start_time, end_time, sheet_name, interval="1m"):
+        """Fetch data for a single tag and return a DataFrame."""
+        try:
+            start_time_fetch = time.time()
+            print(f"[{datetime.now()}] Fetching data for tag: {tag_name}")
+        
+            pi_points = pi_server.search(tag_name)
+            if not pi_points:
+                print(f"[{datetime.now()}] No tags found for {tag_name}. Time taken: {time.time() - start_time_fetch:.2f} seconds.")
+                return pd.DataFrame({sheet_name: []})
+        
+            pi_point = pi_points[0]
+            data_fetch_start = time.time()
+            all_data = pi_point.interpolated_values(start_time, end_time, interval)
+            print(f"[{datetime.now()}] Data fetched for {sheet_name}. Time taken: {time.time() - data_fetch_start:.2f} seconds.")
+        
+            df_creation_start = time.time()
+            df = pd.DataFrame(list(all_data.items()), columns=["Time", sheet_name])
+            df["Time"] = pd.to_datetime(df["Time"]).dt.tz_convert("Etc/GMT+6").dt.tz_localize(None)
+            print(f"[{datetime.now()}] DataFrame created for {sheet_name}. Time taken: {time.time() - df_creation_start:.2f} seconds.")
+        
+            return df
+        except Exception as e:
+            print(f"[{datetime.now()}] An error occurred for tag {tag_name}: {e}")
+            return pd.DataFrame({sheet_name: []})
+
+
+
+def fetch_and_save_data(tag_list, output_filename, start_time, end_time, interval="1m"):
+        """Fetch data for all tags in a list and save to a CSV file."""
+        try:
+            with ThreadPoolExecutor(max_workers=8) as executor:  # Adjust max_workers based on your system
+                futures = [
+                    executor.submit(fetch_data_for_tag, tag_name, start_time, end_time, sheet_name, interval)
+                    for tag_name, sheet_name in tag_list
+                ]
+
+                # Combine all results into a single DataFrame
+                combined_df = None
+                for future in futures:
+                    df = future.result()
+                    if combined_df is None:
+                        combined_df = df
+                    else:
+                        combined_df = pd.merge(combined_df, df, on="Time", how="outer")
+
+            # Add a custom Total column only for Wind data
+            if output_filename == "Wind.csv":
+                numerical_columns = combined_df.select_dtypes(include=["number"]).columns.tolist()
+                combined_df["Total"] = combined_df[numerical_columns].sum(axis=1)
+            
+            try:
+                if output_filename not in {"AGC_PART.csv", "AGC_MODE.csv"}:
+                    for col in combined_df.columns:
+                        try:
+                            if is_numeric_dtype(combined_df[col]):
+                                converted = pd.to_numeric(combined_df[col], errors="coerce")
+                                # Only interpolate columns that have at least 2 valid numbers
+                                combined_df[col] = converted.interpolate(method="linear", limit_direction="both")
+                        except Exception as col_err:
+                            print(f"Skipping column '{col}' due to error: {col_err}")
+            except Exception as e:
+                print(f"************** Error processing file '{output_filename}': {e}")
+
+            # Write the combined DataFrame to a CSV file
+            csv_file = os.path.join(output_folder, output_filename)
+            combined_df.sort_values("Time", inplace=True)
+            combined_df.to_csv(csv_file, index=False)
+            print(f"[{datetime.now()}] All data combined and saved to {csv_file}.")
+        except Exception as e:
+            print(f"[{datetime.now()}]******** An error occurred during fetch and save:********* {e}")
+
+
+def fetch_interpolated_data2(tag_name, start_time, end_time, sheet_name, interval="1m"):
+    """Fetch data for a single tag and return a DataFrame."""
+    try:
+        print(f"[{datetime.now()}] Fetching data for tag: {tag_name}")
+        
+        pi_points = pi_server.search(tag_name)
+        if not pi_points:
+            print(f"[{datetime.now()}] No tags found for {tag_name}.")
+            return pd.DataFrame(columns=["Time", sheet_name])
+        
+        pi_point = pi_points[0]
+        all_data = pi_point.interpolated_values(start_time, end_time, interval)
+        df = pd.DataFrame(list(all_data.items()), columns=["Time", sheet_name])
+
+        df["Time"] = pd.to_datetime(df["Time"]).dt.tz_convert("Etc/GMT+6").dt.tz_localize(None)
+        for col in df.columns:
+            try:
+                print(f"/n*******{ col}********/n")
+                if col!="Time":
+                    converted = pd.to_numeric(df[col], errors="coerce")
+                    # Only interpolate columns that have at least 2 valid numbers
+                    df[col] = converted.interpolate(method="linear", limit_direction="both")
+            except Exception as col_err:
+                print(f"Skipping column '{col}' due to error: {col_err}")
+        print(f"[{datetime.now()}] Data fetched for {sheet_name}.")
+        return df
+    except Exception as e:
+        print(f"[{datetime.now()}] An error occurred for tag {tag_name}: {e}")
+        return pd.DataFrame(columns=["Time", sheet_name])
+
+
+    # Function to fetch raw interpolated data for manual average calculation
+
+
+    # Function to compute manual averages
+def compute_manual_averages2(raw_df, sheet_name, interval=60):
+    if raw_df.empty:
+        return pd.DataFrame(columns=["Time", sheet_name])
+    try:
+        raw_df[sheet_name] = pd.to_numeric(raw_df[sheet_name], errors="coerce")
+        raw_df['Group'] = (raw_df.index // interval)
+        averaged_df = raw_df.groupby('Group').agg(
+            Time=('Time', 'first'),
+            Average=(sheet_name, 'mean')
+        ).reset_index(drop=True)
+        return averaged_df
+    except Exception as e:
+        print(f"[{datetime.now()}] Error while computing manual averages: {e}")
+        return pd.DataFrame(columns=["Time", "Average"])
+
+def compute_manual_averages3(raw_df, sheet_name, interval=60):
+    """
+    Computes manual averages over specified row intervals.
+
+    Parameters:
+        raw_df (pd.DataFrame): DataFrame with 'Time' and one data column.
+        sheet_name (str): Name of the data column to average.
+        interval (int): Number of rows per group for averaging.
+
+    Returns:
+        pd.DataFrame: DataFrame with 'Time' and averaged values.
+    """
+    if raw_df.empty:
+        return pd.DataFrame(columns=["Time", sheet_name])
+    
+    try:
+        # Ensure values are numeric
+        raw_df[sheet_name] = pd.to_numeric(raw_df[sheet_name], errors="coerce")
+        
+        # Reset index to allow row-based grouping
+        raw_df = raw_df.reset_index(drop=True)
+
+        # Group by row intervals
+        raw_df["Group"] = raw_df.index // interval
+        
+        # Aggregate
+        averaged_df = raw_df.groupby("Group").agg(
+            Time=("Time", "first"),
+            **{sheet_name: (sheet_name, "mean")}
+        ).reset_index(drop=True)
+
+        return averaged_df
+    
+    except Exception as e:
+        print(f"[{datetime.now()}] Error while computing manual averages: {e}")
+        return pd.DataFrame(columns=["Time", sheet_name])
+
+def combined_averages_capacity(hourly_data, capacities):
+    try:
+            # Ensure the data has the same number of columns as the capacities
+        if len(hourly_data.columns) != len(capacities):
+            raise ValueError("Mismatch between number of columns in data and capacities.")
+            # Calculate capacities for each column
+        capacity_df = hourly_data.div(capacities, axis=1) * 100  # Convert to percentage
+        return capacity_df
+    except Exception as e:
+        print(f"[{datetime.now()}] Error in hourly capacity calculation: {e}")
+        return pd.DataFrame()
+
+
+
+    # Function to calculate energy metrics
+def calculate_energy_metrics(hourly_data, capacities):
+    try:
+        monthly_energy = hourly_data.sum() / 1
+        noon_energy = hourly_data.loc[hourly_data.index.hour.isin([12, 13, 14])].sum() / 1
+        supper_energy = hourly_data.loc[hourly_data.index.hour.isin([18, 19, 20])].sum() / 1
+        return pd.DataFrame({
+            "Weekly Energy (MWh)": monthly_energy,
+            "Noon Energy (MWh)": noon_energy,
+            "Supper Energy (MWh)": supper_energy
+        })
+    except Exception as e:
+        print(f"[{datetime.now()}] Error in energy calculations: {e}")
+        return pd.DataFrame()
+
+    # Function to calculate capacity factors
+def calculate_capacity_factors(hourly_data, capacities):
+    try:
+        monthly_cf = hourly_data.mean() / capacities * 100
+        noon_cf = hourly_data.loc[hourly_data.index.hour.isin([12, 13, 14])].mean() / capacities * 100
+        supper_cf = hourly_data.loc[hourly_data.index.hour.isin([18, 19, 20])].mean() / capacities * 100
+        return pd.DataFrame({
+            "Weekly CF (%)": monthly_cf,
+            "Noon CF (%)": noon_cf,
+            "Supper CF (%)": supper_cf
+        })
+    except Exception as e:
+        print(f"[{datetime.now()}] Error in capacity factor calculations: {e}")
+        return pd.DataFrame()
+
+    # Function to calculate hourly averages
+def calculate_hourly_averages(hourly_data):
+    try:
+        return hourly_data.groupby(hourly_data.index.hour).mean()
+    except Exception as e:
+        print(f"[{datetime.now()}] Error in hourly average calculations: {e}")
+        return pd.DataFrame()
+
+    # Function to calculate mean absolute intra-hour variation
+def calculate_mean_absolute_variation(raw_data, relevant_columns):
+    try:
+            # Ensure 'Time' is part of the DataFrame
+        if "Time" not in raw_data.columns:
+            raise ValueError("Column 'Time' is missing from the raw_data DataFrame.")
+
+            # Use only relevant columns for intra-hour calculations
+        raw_data = raw_data[["Time"] + relevant_columns]
+        raw_data.set_index("Time", inplace=True)
+
+            # Resample data to ensure consistent hourly intervals
+        hourly_resampled = raw_data.resample("h").mean()
+
+            # Calculate intra-hour variations for each original data point
+        intra_hour_variations = raw_data - raw_data.groupby(raw_data.index.hour).transform("mean")
+
+            # Calculate mean absolute variation for each hour
+        abs_variation_by_hour = intra_hour_variations.abs().groupby(raw_data.index.hour).mean()
+
+        return abs_variation_by_hour
+    except Exception as e:
+        print(f"[{datetime.now()}] Error in intra-hour variation calculations: {e}")
+        return pd.DataFrame()
+def combined_averages_wind_capacity(hourly_data, capacities):
+    try:
+            # Ensure the data has the same number of columns as the capacities
+        if len(hourly_data.columns) != len(capacities):
+            raise ValueError("Mismatch between number of columns in data and capacities.")
+            # Calculate capacities for each column
+        capacity_df = hourly_data.div(capacities, axis=1) * 100  # Convert to percentage
+        return capacity_df
+    except Exception as e:
+        print(f"[{datetime.now()}] Error in hourly capacity calculation: {e}")
+        return pd.DataFrame()
+
+try:
+        
+            try:
+                # Connect to the PI server
+                #schedule.run_pending()
+                print(f"[{datetime.now()}] Connecting to PI server...")
+                pi_server = PI.PIServer("skpisrv")
+                print(f"[{datetime.now()}] Connected to PI server.")
+
+                 # Establish the database connection
+               # conn = pyodbc.connect(conn_str)
+    
+                # Execute the query and fetch the results
+                #df = pd.read_sql(sql, conn)
+                row = 0
+                row1= 167
+                col = "Time"
+                col = int(col) if col.isdigit() else col
+                #value1 = get_cell_value(df, row, col)
+                #value2 =get_cell_value(df, row1, col)
+                #print(f"Start: {value1},  End: {value2}")
+                # Write the results to a CSV file
+                #csv_file_path = os.path.join(output_folder, "Winforecast.csv")  # Replace with your desired output file path
+                #if not df.empty:
+                    #df.to_csv(csv_file_path, index=False)
+                    #print(f"Data successfully written to {csv_file_path}!")
+                #else:
+                    #print("No data found to write to the CSV file.")
+                # Initialize an empty DataFrame to store all data
+                combined_averages = pd.DataFrame()
+
+                # Fetch data for all tags
+                end_time = current_time_forecast_wind
+                start_time = past_time_forecast_wind
+
+                
+
+            #Start of OpR1 data pull
+    
+                # Initialize an empty DataFrame to store all data
+                combined_data = pd.DataFrame()
+
+                # Set the start and end times
+                end_time = datetime.now()  # Current timestamp
+                start_time = end_time - timedelta(minutes=1)  # Start time 2 minutes before current time
+
+                for tag_name, sheet_name in tags_and_sheets2:
+                    # Fetch raw interpolated data
+                    interpolated_data = fetch_interpolated_data2(tag_name, start_time, end_time, sheet_name)
+        
+                    if interpolated_data.empty:
+                        print(f"[{datetime.now()}] No data available for tag {tag_name}.")
+                        continue
+
+                    # Merge the tag data into the combined DataFrame
+                    if combined_data.empty:
+                        combined_data = interpolated_data
+                    else:
+                        combined_data = pd.merge(
+                            combined_data, 
+                            interpolated_data, 
+                            on="Time", 
+                            how="outer"
+                        )
+
+                # Save the final data to a single CSV file
+                output_file = os.path.join(output_folder, "OpR1.csv")
+                combined_data.to_csv(output_file, index=False)
+                print(f"[{datetime.now()}] Data saved to {output_file}.")
+
+
+                #start of requirement reserve and capability curve
+
+
+                 # Define start and end times for data fetching
+                start_time = datetime.now() - timedelta(hours=4)  # Adjust the start time as needed
+                 # Define a fixed end time
+
+                # Fetch and save AGC GEN data
+                fetch_and_save_data(tags_and_sheets_AGC_GEN, "AGC_GEN.csv", start_time, end_time)
+
+                # Fetch and save AGC Mode data
+                fetch_and_save_data(tags_and_sheets_AGCmode, "AGC_MODE.csv", start_time, end_time)
+
+                # Fetch and save AGC Part data
+                fetch_and_save_data(tags_and_sheets_AGCpart, "AGC_PART.csv", start_time, end_time)
+
+                # Fetch and save Wind data (with Total column)
+                fetch_and_save_data(tags_and_sheets_Wind, "Wind.csv", start_time, end_time)
+                fetch_and_save_data(tags_and_sheets_solar, "Solar1.csv", start_time, end_time)
+
+                # Fetch and save System data
+                fetch_and_save_data(tags_and_sheets_System, "System.csv", start_time, end_time)
+
+                # Fetch and save Ramp Rate data
+                fetch_and_save_data(tags_and_sheets_RampRate, "RampRate.csv", start_time, end_time)
+
+                # Fetch and save Reg Up data
+                fetch_and_save_data(tags_and_sheets_Regup, "Regup.csv", start_time, end_time)
+
+                # Fetch and save Reg Down data
+                fetch_and_save_data(tags_and_sheets_Regdown, "Regdown.csv", start_time, end_time)
+
+                # Fetch and save Interchange data
+                fetch_and_save_data(tags_and_sheets_Interchange, "Interchange.csv", start_time, end_time)
+
+
+
+
+
+
+
+
+                try:
+                  
+
+                     # Connect to the PI server
+               
+
+                     # Initialize an empty DataFrame to store all data
+                    combined_data = pd.DataFrame()
+
+                    # Set the start and end times
+                   # Set the start and end times
+                    end_time = datetime.now()  # Current timestamp
+                    start_time = end_time.replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(days=6) # Start time 2 minutes before current time
+
+                    for tag_name, sheet_name in tags_and_sheets_GEN_FOR_PLANT:
+                        # Fetch raw interpolated data
+                        interpolated_data = fetch_interpolated_data2(tag_name, start_time, end_time, sheet_name)
+        
+                        if interpolated_data.empty:
+                            print(f"[{datetime.now()}] No data available for tag {tag_name}.")
+                            continue
+
+                        # Merge the tag data into the combined DataFrame
+                        if combined_data.empty:
+                            combined_data = interpolated_data
+                        else:
+                            combined_data = pd.merge(
+                                combined_data, 
+                                interpolated_data, 
+                                on="Time", 
+                                how="outer"
+                            )
+
+                    output_file = os.path.join(output_folder, "Gen For Plant.csv")
+                    combined_data.to_csv(output_file, index=False)
+                    print(f"[{datetime.now()}] Data saved to {output_file}.")
+                
+
+                except Exception as e:
+                    print(f"[{datetime.now()}] An error occurred: {e}")
+
+        
+                
+            except Exception as e:
+                print(f"[{datetime.now()}] An error occurred: {e}")
+
+            #finally:
+        # Close the connection
+                #conn.close()
+
+except KeyboardInterrupt:
+    print(f"[{datetime.now()}] Process interrupted by the user. Exiting...")
+    # List of PI tags and sheet names
+    # Operating reservse Start
+
+
+
+
+
+
